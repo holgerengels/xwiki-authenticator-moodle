@@ -1,0 +1,1 @@
+# XWiki Moodle Authenticator
