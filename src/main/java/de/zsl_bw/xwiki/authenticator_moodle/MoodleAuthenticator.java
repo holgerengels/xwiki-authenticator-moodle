@@ -28,6 +28,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.BufferedReader;
+import java.io.Console;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -242,5 +243,73 @@ public class MoodleAuthenticator
         return !resultString.isEmpty()
             ? resultString.substring(0, resultString.length() - 1)
             : resultString;
+    }
+
+    /**
+     * Command-line test utility to verify Moodle authentication, profile lookup, and {@code lfs-*} group discovery
+     * without storing credentials in source code.
+     * <p>
+     * Usage: {@code MoodleAuthenticator <username> [<password>] [<baseUrl>]}
+     */
+    public static void main(String[] args) throws IOException
+    {
+        String username;
+        String password;
+        Console console = System.console();
+
+        if (args.length >= 1 && StringUtils.isNotBlank(args[0])) {
+            username = args[0].trim();
+        } else if (console != null) {
+            username = StringUtils.trimToEmpty(console.readLine("Moodle username: "));
+        } else {
+            System.out.print("Moodle username: ");
+            System.out.flush();
+            BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+            username = StringUtils.trimToEmpty(reader.readLine());
+        }
+
+        if (StringUtils.isBlank(username)) {
+            System.err.println("Usage: MoodleAuthenticator <username> [<password>] [<baseUrl>]");
+            System.exit(1);
+            return;
+        }
+
+        if (args.length >= 2) {
+            password = args[1];
+        } else if (console != null) {
+            char[] pwChars = console.readPassword("Moodle password for %s: ", username);
+            password = pwChars != null ? new String(pwChars) : "";
+        } else {
+            System.out.print("Moodle password: ");
+            System.out.flush();
+            BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+            password = StringUtils.defaultString(reader.readLine());
+        }
+
+        String baseUrl = (args.length >= 3 && StringUtils.isNotBlank(args[2])) ? args[2].trim() : DEFAULT_BASE_URL;
+        MoodleAuthenticator authenticator = new MoodleAuthenticator(baseUrl, COURSE_ID_PREFIX);
+
+        System.out.println("Authenticating '" + username + "' against " + baseUrl + " ...");
+        MoodleUserInfo info = authenticator.authenticateAndFetchInfo(username, password);
+        if (info == null) {
+            System.out.println("Authentication FAILED (invalid credentials or unreachable Moodle endpoint).");
+            System.exit(2);
+            return;
+        }
+
+        System.out.println("Authentication SUCCEEDED:");
+        System.out.println("  Moodle userId : " + info.userId());
+        System.out.println("  First name    : " + StringUtils.defaultString(info.firstName(), "(none)"));
+        System.out.println("  Last name     : " + StringUtils.defaultString(info.lastName(), "(none)"));
+        if (info.courseIdNumbers() == null) {
+            System.out.println("  LFS groups    : (course lookup failed - existing XWiki groups would be kept)");
+        } else if (info.courseIdNumbers().isEmpty()) {
+            System.out.println("  LFS groups    : (none matching prefix '" + COURSE_ID_PREFIX + "')");
+        } else {
+            System.out.println("  LFS groups    :");
+            for (String courseId : info.courseIdNumbers()) {
+                System.out.println("    - xwiki:XWiki." + courseId + "  (from Moodle course idnumber '" + courseId + "')");
+            }
+        }
     }
 }

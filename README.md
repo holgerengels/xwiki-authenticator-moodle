@@ -15,3 +15,14 @@ mvn clean test package
 ```
 
 Copy `target/authenticator-moodle-1.0-SNAPSHOT.jar` to `WEB-INF/lib/` of the XWiki installation and restart XWiki.
+
+## Command-Line Test
+
+To test authentication, profile lookup, and `lfs-*` group detection interactively (prompts for the password without echoing it to shell history):
+
+```bash
+mvn -q compile exec:java \
+  -Dexec.mainClass=de.zsl_bw.xwiki.authenticator_moodle.MoodleAuthenticator \
+  -Dexec.args="<moodle-username>"
+```
+
