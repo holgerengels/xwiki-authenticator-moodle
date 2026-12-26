@@ -1,0 +1,18 @@
+# Maven & Build outputs
+/target/
+/target-eclipse/
+dependency-reduced-pom.xml
+
+# IDEs & Editors
+/.idea/
+*.iml
+/.vscode/
+/.project
+/.classpath
+/.settings/
+/.factorypath
+/.github/modernize/
+
+# OS & Temp files
+.DS_Store
+*~
