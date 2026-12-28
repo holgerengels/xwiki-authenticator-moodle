@@ -35,6 +35,7 @@
   <description>XWiki Authenticator against Moodle Mobile API with LFS group synchronization</description>
   <properties>
     <commons.version>17.10.5</commons.version>
+    <mockito.version>5.21.0</mockito.version>
     <xwiki.extension.name>Moodle Authenticator</xwiki.extension.name>
     <!-- XWiki supports only one authenticator for the same instance -->
     <xwiki.extension.namespaces>{root}</xwiki.extension.namespaces>
@@ -55,6 +56,9 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <version>3.2.5</version>
+        <configuration>
+          <argLine>-javaagent:${settings.localRepository}/org/mockito/mockito-core/${mockito.version}/mockito-core-${mockito.version}.jar</argLine>
+        </configuration>
       </plugin>
     </plugins>
   </build>
