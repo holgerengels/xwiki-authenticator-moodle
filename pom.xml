@@ -26,7 +26,7 @@
   <parent>
     <groupId>org.xwiki.commons</groupId>
     <artifactId>xwiki-commons-pom</artifactId>
-    <version>14.10.14</version>
+    <version>17.10.5</version>
   </parent>
   <groupId>de.zsl-bw.xwiki</groupId>
   <artifactId>authenticator-moodle</artifactId>
@@ -34,7 +34,7 @@
   <name>Moodle Authenticator</name>
   <description>XWiki Authenticator against Moodle Mobile API with LFS group synchronization</description>
   <properties>
-    <commons.version>14.10.14</commons.version>
+    <commons.version>17.10.5</commons.version>
     <xwiki.extension.name>Moodle Authenticator</xwiki.extension.name>
     <!-- XWiki supports only one authenticator for the same instance -->
     <xwiki.extension.namespaces>{root}</xwiki.extension.namespaces>
@@ -63,7 +63,7 @@
     <dependency>
       <groupId>org.xwiki.platform</groupId>
       <artifactId>xwiki-platform-oldcore</artifactId>
-      <version>15.10.6</version>
+      <version>17.10.5</version>
     </dependency>
     <!-- https://mvnrepository.com/artifact/io.sf.carte/css4j -->
     <dependency>
