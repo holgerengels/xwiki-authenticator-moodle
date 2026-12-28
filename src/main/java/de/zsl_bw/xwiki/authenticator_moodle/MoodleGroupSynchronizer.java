@@ -86,15 +86,17 @@ public class MoodleGroupSynchronizer
         }
 
         String originalWikiId = context.getWikiId();
-        try {
-            context.setWikiId(mainWiki);
-            for (String groupName : desiredGroups) {
-                DocumentReference groupRef = new DocumentReference(mainWiki, XWiki.SYSTEM_SPACE, groupName);
-                ensureUserInGroup(userRef, groupRef, context);
+        synchronized (this) {
+            try {
+                context.setWikiId(mainWiki);
+                for (String groupName : desiredGroups) {
+                    DocumentReference groupRef = new DocumentReference(mainWiki, XWiki.SYSTEM_SPACE, groupName);
+                    ensureUserInGroup(userRef, groupRef, context);
+                }
+                removeUserFromStaleGroups(userRef, desiredGroups, normalizedPrefix, context);
+            } finally {
+                context.setWikiId(originalWikiId);
             }
-            removeUserFromStaleGroups(userRef, desiredGroups, normalizedPrefix, context);
-        } finally {
-            context.setWikiId(originalWikiId);
         }
     }
 

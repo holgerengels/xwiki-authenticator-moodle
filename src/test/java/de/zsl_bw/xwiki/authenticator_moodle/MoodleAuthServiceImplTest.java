@@ -64,7 +64,7 @@ class MoodleAuthServiceImplTest
         DocumentReferenceResolver<String> resolver = mock(DocumentReferenceResolver.class);
         when(resolver.resolve(anyString())).thenAnswer(inv -> {
             String raw = inv.getArgument(0);
-            String name = MoodleAuthServiceImpl.extractShortUsername(raw);
+            String name = MoodleAuthServiceImpl.extractMoodleUsername(raw);
             return new DocumentReference("xwiki", "XWiki", name);
         });
         when(componentManager.getInstance(ComponentManager.class, "context")).thenReturn(componentManager);
@@ -184,5 +184,62 @@ class MoodleAuthServiceImplTest
         assertNotNull(principal);
         assertEquals("xwiki:XWiki.jmueller", principal.getName());
         verify(this.groupSynchronizer, never()).syncGroups(any(), any(), anyString(), any());
+    }
+
+    @Test
+    void authenticatePreservesSpecialCharsForMoodleAndMapsToClearedXWikiUserDoc() throws Exception
+    {
+        when(this.xwiki.clearName("anna.schmidt@zsl-bw.de", true, true, this.context))
+            .thenReturn("annaschmidtzsl-bwde");
+
+        MoodleAuthServiceImpl authService = new MoodleAuthServiceImpl(this.authenticator, this.groupSynchronizer)
+        {
+            @Override
+            protected String findUser(String username, XWikiContext ctx)
+            {
+                return "annaschmidtzsl-bwde".equals(username) ? "XWiki.annaschmidtzsl-bwde" : null;
+            }
+        };
+
+        DocumentReference userRef = new DocumentReference("xwiki", "XWiki", "annaschmidtzsl-bwde");
+        when(this.authenticator.authenticateAndFetchInfo("anna.schmidt@zsl-bw.de", "secret"))
+            .thenReturn(new MoodleUserInfo(99, "anna.schmidt@zsl-bw.de", null, null, Set.of("lfs-mathe")));
+
+        Principal principal = authService.authenticate("Anna.Schmidt@zsl-bw.de", "secret", this.context);
+
+        assertNotNull(principal);
+        assertEquals("xwiki:XWiki.annaschmidtzsl-bwde", principal.getName());
+        verify(this.authenticator).authenticateAndFetchInfo("anna.schmidt@zsl-bw.de", "secret");
+        verify(this.groupSynchronizer).syncGroups(userRef, Set.of("lfs-mathe"), "lfs-", this.context);
+        assertEquals("foo:bar@schule.de", MoodleAuthServiceImpl.extractMoodleUsername("foo:bar@schule.de"));
+        assertEquals("jmueller", MoodleAuthServiceImpl.extractMoodleUsername("xwiki:XWiki.jmueller"));
+    }
+
+    @Test
+    void authenticateSupportsLocalAdminFallbackFromSubwikiWithoutTouchingGroups() throws Exception
+    {
+        MoodleAuthServiceImpl authService = new MoodleAuthServiceImpl(this.authenticator, this.groupSynchronizer)
+        {
+            @Override
+            protected String findUser(String username, XWikiContext ctx)
+            {
+                return "Admin".equals(username) ? "XWiki.Admin" : null;
+            }
+
+            @Override
+            protected boolean checkLocalPassword(String userFullName, String password, XWikiContext ctx)
+            {
+                return "XWiki.Admin".equals(userFullName) && "localAdminPw".equals(password);
+            }
+        };
+
+        when(this.authenticator.authenticateAndFetchInfo("admin", "localAdminPw")).thenReturn(null);
+
+        Principal principal = authService.authenticate("Admin", "localAdminPw", this.context);
+
+        assertNotNull(principal);
+        assertEquals("xwiki:XWiki.Admin", principal.getName());
+        verify(this.groupSynchronizer, never()).syncGroups(any(), any(), anyString(), any());
+        verify(this.context).setWikiId("physikexperimente");
     }
 }

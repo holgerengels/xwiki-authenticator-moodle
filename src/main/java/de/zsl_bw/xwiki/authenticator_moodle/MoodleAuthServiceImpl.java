@@ -33,6 +33,7 @@ import org.xwiki.model.reference.DocumentReference;
 import org.xwiki.model.reference.LocalDocumentReference;
 
 import java.security.Principal;
+import java.util.Locale;
 
 /**
  * XWiki authentication service backed by Moodle's mobile API, synchronizing global user profiles and {@code lfs-*}
@@ -64,7 +65,8 @@ public class MoodleAuthServiceImpl extends XWikiAuthServiceImpl
     protected boolean checkPassword(String username, String password, XWikiContext context) throws XWikiException
     {
         // Primary authentication against Moodle
-        if (this.authenticator.authenticate(username, password, context)) {
+        String moodleUsername = extractMoodleUsername(username).toLowerCase(Locale.ROOT);
+        if (this.authenticator.authenticate(moodleUsername, password, context)) {
             return true;
         }
 
@@ -79,67 +81,100 @@ public class MoodleAuthServiceImpl extends XWikiAuthServiceImpl
             return null;
         }
 
-        username = username.toLowerCase();
-
         if (StringUtils.isBlank(username)) {
             context.put("message", "nousername");
             return null;
-        } else if (password != null && !password.isEmpty()) {
-            String cannonicalUsername = username.replaceAll(" ", "");
-            if (this.isSuperAdmin(cannonicalUsername)) {
-                return this.authenticateSuperAdmin(password, context);
-            } else {
-                LOGGER.info("context: {}", context.getWikiId());
-                String susername = extractShortUsername(cannonicalUsername);
+        }
 
-                LOGGER.debug("username: {}", username);
-                LOGGER.debug("susername: {}", susername);
-
-                MoodleUserInfo moodleUser = this.authenticator.authenticateAndFetchInfo(susername, password);
-                boolean authenticatedLocally =
-                    moodleUser == null && super.checkPassword(username, password, context);
-
-                if (moodleUser != null || authenticatedLocally) {
-                    // Always find and create users in the main wiki to ensure global users
-                    String mainWiki = context.getMainXWiki();
-                    String originalWikiId = context.getWikiId();
-                    String user;
-                    try {
-                        context.setWikiId(mainWiki);
-                        LOGGER.debug("findUser [{}] in main wiki [{}]", susername, mainWiki);
-                        user = this.findUser(susername, context);
-                        LOGGER.debug("user: {}", user);
-                        if (user == null) {
-                            LOGGER.info("creating new global user: {}", susername);
-                            user = createUser(susername, context);
-                            user = XWiki.SYSTEM_SPACE + "." + user;
-                            context.setUser(user);
-                        } else {
-                            LOGGER.info("login from known user: {}", susername);
-                        }
-
-                        if (moodleUser != null) {
-                            String userPageName = user.startsWith(XWiki.SYSTEM_SPACE + ".")
-                                ? user.substring((XWiki.SYSTEM_SPACE + ".").length())
-                                : user;
-                            DocumentReference userRef =
-                                new DocumentReference(mainWiki, XWiki.SYSTEM_SPACE, userPageName);
-                            syncProfileAndGroups(userRef, moodleUser, context);
-                        }
-                    } finally {
-                        context.setWikiId(originalWikiId);
-                    }
-                    return new SimplePrincipal(mainWiki + ":" + user);
-                } else {
-                    LOGGER.info("login failed for incorrect password: {}", username);
-                    context.put("message", "invalidcredentials");
-                    return null;
-                }
-            }
-        } else {
+        if (password == null || password.isEmpty()) {
             context.put("message", "nopassword");
             return null;
         }
+
+        String trimmedNoSpaces = username.replaceAll(" ", "");
+        if (this.isSuperAdmin(trimmedNoSpaces)) {
+            return this.authenticateSuperAdmin(password, context);
+        }
+
+        LOGGER.info("context: {}", context.getWikiId());
+        String rawShortUsername = extractMoodleUsername(trimmedNoSpaces);
+        String susername = rawShortUsername.toLowerCase(Locale.ROOT);
+
+        LOGGER.debug("username: {}", username);
+        LOGGER.debug("susername: {}", susername);
+
+        MoodleUserInfo moodleUser = this.authenticator.authenticateAndFetchInfo(susername, password);
+
+        String mainWiki = context.getMainXWiki();
+        String originalWikiId = context.getWikiId();
+        try {
+            context.setWikiId(mainWiki);
+            if (moodleUser != null) {
+                // Always find and create Moodle users in the main wiki to ensure global users
+                LOGGER.debug("findUser [{}] in main wiki [{}]", susername, mainWiki);
+                String user = findGlobalUser(susername, context);
+                LOGGER.debug("user: {}", user);
+                if (user == null) {
+                    LOGGER.info("creating new global user: {}", susername);
+                    user = createUser(susername, context);
+                    user = XWiki.SYSTEM_SPACE + "." + user;
+                    context.setUser(user);
+                } else {
+                    LOGGER.info("login from known user: {}", susername);
+                }
+
+                String userPageName = user.startsWith(XWiki.SYSTEM_SPACE + ".")
+                    ? user.substring((XWiki.SYSTEM_SPACE + ".").length())
+                    : user;
+                DocumentReference userRef = new DocumentReference(mainWiki, XWiki.SYSTEM_SPACE, userPageName);
+                syncProfileAndGroups(userRef, moodleUser, context);
+
+                return new SimplePrincipal(mainWiki + ":" + user);
+            }
+
+            // Fallback for local XWiki users (e.g. XWiki.Admin) in main wiki without touching groups
+            String localUser = findLocalFallbackUser(rawShortUsername, susername, context);
+            if (localUser != null && checkLocalPassword(localUser, password, context)) {
+                LOGGER.info("local fallback login for user: {}", localUser);
+                return new SimplePrincipal(mainWiki + ":" + localUser);
+            }
+        } finally {
+            context.setWikiId(originalWikiId);
+        }
+
+        LOGGER.info("login failed for incorrect password: {}", susername);
+        context.put("message", "invalidcredentials");
+        return null;
+    }
+
+    private String findGlobalUser(String susername, XWikiContext context) throws XWikiException
+    {
+        if (context.getWiki() != null) {
+            String cleared = context.getWiki().clearName(susername, true, true, context);
+            if (StringUtils.isNotBlank(cleared)) {
+                String user = this.findUser(cleared, context);
+                if (user != null || cleared.equals(susername)) {
+                    return user;
+                }
+            }
+        }
+        return this.findUser(susername, context);
+    }
+
+    private String findLocalFallbackUser(String rawShortUsername, String lowerShortUsername, XWikiContext context)
+        throws XWikiException
+    {
+        String user = this.findUser(rawShortUsername, context);
+        if (user == null && !rawShortUsername.equals(lowerShortUsername)) {
+            user = this.findUser(lowerShortUsername, context);
+        }
+        return user;
+    }
+
+    protected boolean checkLocalPassword(String userFullName, String password, XWikiContext context)
+        throws XWikiException
+    {
+        return super.checkPassword(userFullName, password, context);
     }
 
     private void syncProfileAndGroups(DocumentReference userRef, MoodleUserInfo moodleUser, XWikiContext context)
@@ -204,15 +239,24 @@ public class MoodleAuthServiceImpl extends XWikiAuthServiceImpl
         }
     }
 
-    static String extractShortUsername(String canonicalUsername)
+    /**
+     * Strips optional XWiki wiki/space prefixes ({@code xwiki:XWiki.user} or {@code XWiki.user}) while preserving the
+     * typed Moodle login name verbatim (including characters such as {@code .}, {@code @}, or {@code :}).
+     */
+    static String extractMoodleUsername(String rawUsername)
     {
-        int dotIndex = canonicalUsername.indexOf('.');
-        int colonIndex = canonicalUsername.indexOf(':');
-        if (dotIndex != -1) {
-            return canonicalUsername.substring(dotIndex + 1);
-        } else if (colonIndex > 0) {
-            return canonicalUsername.substring(colonIndex + 1);
+        if (rawUsername == null) {
+            return null;
         }
-        return canonicalUsername;
+        String result = rawUsername.trim();
+        int xwikiPrefixIndex = StringUtils.indexOfIgnoreCase(result, XWiki.SYSTEM_SPACE + ".");
+        if (xwikiPrefixIndex == 0) {
+            return result.substring((XWiki.SYSTEM_SPACE + ".").length());
+        }
+        if (xwikiPrefixIndex > 0 && result.charAt(xwikiPrefixIndex - 1) == ':'
+            && result.indexOf(':') == xwikiPrefixIndex - 1) {
+            return result.substring(xwikiPrefixIndex + (XWiki.SYSTEM_SPACE + ".").length());
+        }
+        return result;
     }
 }
